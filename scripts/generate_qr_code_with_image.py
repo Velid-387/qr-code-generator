@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import messagebox, filedialog, ttk
 import qrcode
 from PIL import Image, ImageDraw, ImageTk
+import numpy as np
 
 def generate_qr():
     input_data = data_entry.get().strip()
@@ -12,6 +13,8 @@ def generate_qr():
     logo_path = logo_path_entry.get().strip()
     save_path = save_path_entry.get().strip() or os.getcwd()
     resolution = resolution_var.get()
+    qr_style = qr_style_var.get()
+    corner_style = corner_style_var.get()
 
     # Input validation
     if not input_data:
@@ -34,7 +37,7 @@ def generate_qr():
         return
 
     try:
-        generate_qr_code(input_data, filename, qr_color, background_color, logo_path, save_path, resolution)
+        generate_qr_code(input_data, filename, qr_color, background_color, logo_path, save_path, resolution, qr_style, corner_style)
         messagebox.showinfo("Success", f"QR code saved as:\n{os.path.join(save_path, filename)}")
 
         # Load and display the generated QR code in the UI window
@@ -46,7 +49,66 @@ def generate_qr():
     except Exception as e:
         messagebox.showerror("Error", f"Error generating QR code:\n{str(e)}")
 
-def generate_qr_code(input_data, filename, qr_color="black", background_color="white", logo_path=None, save_path=".", resolution="high"):
+def draw_rounded_rectangle(draw, xy, radius, fill):
+    """Draw a rounded rectangle"""
+    x1, y1, x2, y2 = xy
+    draw.rectangle([x1 + radius, y1, x2 - radius, y2], fill=fill)
+    draw.rectangle([x1, y1 + radius, x2, y2 - radius], fill=fill)
+    draw.pieslice([x1, y1, x1 + 2*radius, y1 + 2*radius], 180, 270, fill=fill)
+    draw.pieslice([x2 - 2*radius, y1, x2, y1 + 2*radius], 270, 360, fill=fill)
+    draw.pieslice([x1, y2 - 2*radius, x1 + 2*radius, y2], 90, 180, fill=fill)
+    draw.pieslice([x2 - 2*radius, y2 - 2*radius, x2, y2], 0, 90, fill=fill)
+
+def draw_custom_qr_module(draw, x, y, size, style, color):
+    """Draw a single QR module with custom style"""
+    if style == "rounded":
+        radius = size // 4
+        draw_rounded_rectangle(draw, (x, y, x + size, y + size), radius, color)
+    elif style == "circular":
+        margin = size // 6
+        draw.ellipse((x + margin, y + margin, x + size - margin, y + size - margin), fill=color)
+    else:  # square (default)
+        draw.rectangle((x, y, x + size, y + size), fill=color)
+
+def draw_custom_corner_marker(draw, x, y, size, style, color, bg_color):
+    """Draw custom corner markers (finder patterns)"""
+    if style == "rounded":
+        # Outer rounded square
+        radius = size // 8
+        draw_rounded_rectangle(draw, (x, y, x + size, y + size), radius, color)
+        # Inner background
+        inner_margin = size // 7
+        draw_rounded_rectangle(draw, (x + inner_margin, y + inner_margin, 
+                                    x + size - inner_margin, y + size - inner_margin), 
+                                    radius//2, bg_color)
+        # Center rounded square
+        center_margin = size // 7 * 3
+        draw_rounded_rectangle(draw, (x + center_margin, y + center_margin,
+                                    x + size - center_margin, y + size - center_margin), 
+                                    radius//3, color)
+    elif style == "circular":
+        # Outer circle
+        draw.ellipse((x, y, x + size, y + size), fill=color)
+        # Inner background circle
+        inner_margin = size // 7
+        draw.ellipse((x + inner_margin, y + inner_margin, 
+                     x + size - inner_margin, y + size - inner_margin), fill=bg_color)
+        # Center circle
+        center_margin = size // 7 * 3
+        draw.ellipse((x + center_margin, y + center_margin,
+                     x + size - center_margin, y + size - center_margin), fill=color)
+    else:  # square (default)
+        # Standard QR corner marker
+        draw.rectangle((x, y, x + size, y + size), fill=color)
+        inner_margin = size // 7
+        draw.rectangle((x + inner_margin, y + inner_margin, 
+                       x + size - inner_margin, y + size - inner_margin), fill=bg_color)
+        center_margin = size // 7 * 3
+        draw.rectangle((x + center_margin, y + center_margin,
+                       x + size - center_margin, y + size - center_margin), fill=color)
+
+def generate_qr_code(input_data, filename, qr_color="black", background_color="white", 
+                    logo_path=None, save_path=".", resolution="high", qr_style="square", corner_style="square"):
     # High quality settings based on resolution
     if resolution == "ultra":
         box_size = 20
@@ -67,8 +129,47 @@ def generate_qr_code(input_data, filename, qr_color="black", background_color="w
     qr.add_data(input_data)
     qr.make(fit=True)
 
-    # Convert QR code to RGBA for better color support
-    img = qr.make_image(fill_color=qr_color, back_color=background_color).convert('RGBA')
+    # Create custom styled QR code
+    if qr_style == "square" and corner_style == "square":
+        # Use default qrcode rendering for standard square style
+        img = qr.make_image(fill_color=qr_color, back_color=background_color).convert('RGBA')
+    else:
+        # Create custom QR code with styling
+        matrix = qr.get_matrix()
+        module_count = len(matrix)
+        
+        # Calculate image size
+        img_size = (module_count + 2 * qr.border) * qr.box_size
+        img = Image.new('RGBA', (img_size, img_size), background_color)
+        draw = ImageDraw.Draw(img)
+        
+        # Draw QR modules with custom style
+        for row in range(module_count):
+            for col in range(module_count):
+                if matrix[row][col]:
+                    # Check if this is part of a corner marker (finder pattern)
+                    is_corner_marker = (
+                        (row < 9 and col < 9) or  # Top-left
+                        (row < 9 and col >= module_count - 8) or  # Top-right
+                        (row >= module_count - 8 and col < 9)  # Bottom-left
+                    )
+                    
+                    x = (col + qr.border) * qr.box_size
+                    y = (row + qr.border) * qr.box_size
+                    
+                    if not is_corner_marker:
+                        draw_custom_qr_module(draw, x, y, qr.box_size, qr_style, qr_color)
+        
+        # Draw custom corner markers
+        corner_size = 7 * qr.box_size
+        positions = [
+            (qr.border * qr.box_size, qr.border * qr.box_size),  # Top-left
+            ((module_count - 7 + qr.border) * qr.box_size, qr.border * qr.box_size),  # Top-right
+            (qr.border * qr.box_size, (module_count - 7 + qr.border) * qr.box_size)  # Bottom-left
+        ]
+        
+        for pos_x, pos_y in positions:
+            draw_custom_corner_marker(draw, pos_x, pos_y, corner_size, corner_style, qr_color, background_color)
 
     if logo_path and os.path.exists(logo_path):
         try:
@@ -141,7 +242,7 @@ def clear_fields():
 # Create main window
 window = tk.Tk()
 window.title("QR Code Generator")
-window.geometry("500x700")
+window.geometry("500x800")
 window.configure(padx=20, pady=20)
 
 # Main frame
@@ -206,6 +307,24 @@ resolution_frame.pack(fill=tk.X, pady=(0, 10))
 ttk.Radiobutton(resolution_frame, text="Standard", variable=resolution_var, value="standard").pack(side=tk.LEFT, padx=(0, 15))
 ttk.Radiobutton(resolution_frame, text="High Quality", variable=resolution_var, value="high").pack(side=tk.LEFT, padx=(0, 15))
 ttk.Radiobutton(resolution_frame, text="Ultra High", variable=resolution_var, value="ultra").pack(side=tk.LEFT)
+
+# QR Code Style selection
+ttk.Label(custom_frame, text="QR Code Style:").pack(anchor=tk.W, pady=(10, 0))
+qr_style_var = tk.StringVar(value="square")
+qr_style_frame = ttk.Frame(custom_frame)
+qr_style_frame.pack(fill=tk.X, pady=(0, 10))
+ttk.Radiobutton(qr_style_frame, text="Square", variable=qr_style_var, value="square").pack(side=tk.LEFT, padx=(0, 15))
+ttk.Radiobutton(qr_style_frame, text="Rounded", variable=qr_style_var, value="rounded").pack(side=tk.LEFT, padx=(0, 15))
+ttk.Radiobutton(qr_style_frame, text="Circular Dots", variable=qr_style_var, value="circular").pack(side=tk.LEFT)
+
+# Corner Marker Style selection
+ttk.Label(custom_frame, text="Corner Marker Style:").pack(anchor=tk.W, pady=(10, 0))
+corner_style_var = tk.StringVar(value="square")
+corner_style_frame = ttk.Frame(custom_frame)
+corner_style_frame.pack(fill=tk.X, pady=(0, 10))
+ttk.Radiobutton(corner_style_frame, text="Square", variable=corner_style_var, value="square").pack(side=tk.LEFT, padx=(0, 15))
+ttk.Radiobutton(corner_style_frame, text="Rounded", variable=corner_style_var, value="rounded").pack(side=tk.LEFT, padx=(0, 15))
+ttk.Radiobutton(corner_style_frame, text="Circular", variable=corner_style_var, value="circular").pack(side=tk.LEFT)
 
 # Save location section
 save_frame = ttk.LabelFrame(main_frame, text="Save Location", padding=15)
