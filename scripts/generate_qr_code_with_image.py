@@ -11,6 +11,7 @@ def generate_qr():
     background_color = bg_color_entry.get().strip() or "white"
     logo_path = logo_path_entry.get().strip()
     save_path = save_path_entry.get().strip() or os.getcwd()
+    resolution = resolution_var.get()
 
     # Input validation
     if not input_data:
@@ -33,7 +34,7 @@ def generate_qr():
         return
 
     try:
-        generate_qr_code(input_data, filename, qr_color, background_color, logo_path, save_path)
+        generate_qr_code(input_data, filename, qr_color, background_color, logo_path, save_path, resolution)
         messagebox.showinfo("Success", f"QR code saved as:\n{os.path.join(save_path, filename)}")
 
         # Load and display the generated QR code in the UI window
@@ -45,12 +46,23 @@ def generate_qr():
     except Exception as e:
         messagebox.showerror("Error", f"Error generating QR code:\n{str(e)}")
 
-def generate_qr_code(input_data, filename, qr_color="black", background_color="white", logo_path=None, save_path="."):
+def generate_qr_code(input_data, filename, qr_color="black", background_color="white", logo_path=None, save_path=".", resolution="high"):
+    # High quality settings based on resolution
+    if resolution == "ultra":
+        box_size = 20
+        border = 6
+    elif resolution == "high":
+        box_size = 15
+        border = 5
+    else:  # standard
+        box_size = 10
+        border = 4
+    
     qr = qrcode.QRCode(
         version=1,
         error_correction=qrcode.constants.ERROR_CORRECT_H,
-        box_size=10,
-        border=4,
+        box_size=box_size,
+        border=border,
     )
     qr.add_data(input_data)
     qr.make(fit=True)
@@ -89,9 +101,17 @@ def generate_qr_code(input_data, filename, qr_color="black", background_color="w
         except Exception as e:
             print(f"Warning: Could not add logo - {e}")
 
-    # Convert back to RGB for saving
+    # Convert back to RGB for saving with high quality
     img = img.convert('RGB')
-    img.save(os.path.join(save_path, filename))
+    
+    # Save with high quality and DPI settings
+    save_path_full = os.path.join(save_path, filename)
+    if filename.lower().endswith('.png'):
+        img.save(save_path_full, 'PNG', optimize=False, dpi=(300, 300))
+    elif filename.lower().endswith(('.jpg', '.jpeg')):
+        img.save(save_path_full, 'JPEG', quality=95, optimize=False, dpi=(300, 300))
+    else:
+        img.save(save_path_full, dpi=(300, 300))
 
 def browse_save_path():
     directory = filedialog.askdirectory(title="Select Save Directory")
@@ -177,6 +197,15 @@ logo_path_entry = ttk.Entry(logo_frame, font=('Arial', 10))
 logo_path_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 5))
 browse_logo_button = ttk.Button(logo_frame, text="Browse", command=browse_logo)
 browse_logo_button.pack(side=tk.RIGHT)
+
+# Resolution selection
+ttk.Label(custom_frame, text="Quality/Resolution:").pack(anchor=tk.W, pady=(10, 0))
+resolution_var = tk.StringVar(value="high")
+resolution_frame = ttk.Frame(custom_frame)
+resolution_frame.pack(fill=tk.X, pady=(0, 10))
+ttk.Radiobutton(resolution_frame, text="Standard", variable=resolution_var, value="standard").pack(side=tk.LEFT, padx=(0, 15))
+ttk.Radiobutton(resolution_frame, text="High Quality", variable=resolution_var, value="high").pack(side=tk.LEFT, padx=(0, 15))
+ttk.Radiobutton(resolution_frame, text="Ultra High", variable=resolution_var, value="ultra").pack(side=tk.LEFT)
 
 # Save location section
 save_frame = ttk.LabelFrame(main_frame, text="Save Location", padding=15)
